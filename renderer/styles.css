@@ -1464,7 +1464,7 @@ body.detached .weeklabel {
     margin: 0;
 }
 
-/* ------------------------------------------------------------ Christmas theme (6 Dec – 6 Jan) */
+/* ------------------------------------------------------------ Christmas theme (6 – 27 Dec) */
 /* An accent colour you picked yourself is set inline on <html> and wins from this red. */
 html.festive {
     --accent: #c62a35;

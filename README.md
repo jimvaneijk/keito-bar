@@ -57,7 +57,7 @@ In **Instellingen** kun je nog:
 
 - **Openen bij inloggen** aanzetten, zodat Keito Bar altijd klaarstaat
 - je **accentkleur** kiezen
-- het **kerstthema** uitzetten (verschijnt vanzelf van 6 december tot en met 6 januari)
+- het **kerstthema** uitzetten (verschijnt vanzelf van 6 tot en met 27 december)
 - de **sneltoets om Keito Bar te openen** aanpassen (standaard <kbd>⌘⇧K</kbd>; zie
   [Sneltoetsen](#sneltoetsen))
 - **Notitie of Jira-ticket verplicht** aan- of uitzetten (standaard aan; staat het in Keito zelf

@@ -1322,10 +1322,10 @@ function applyAccent(hex) {
     root.setProperty('--accent-ink', inkFor(hex));
 }
 
-/** Christmas theme, from the day after Sinterklaas until Epiphany. */
+/** Christmas theme, from the day after Sinterklaas up to and including 27 December. */
 function isFestiveSeason(isoDate) {
     const monthDay = isoDate.slice(5);
-    return monthDay >= '12-06' || monthDay <= '01-06';
+    return monthDay >= '12-06' && monthDay <= '12-27';
 }
 
 function applyFestive() {
