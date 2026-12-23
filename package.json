@@ -10,7 +10,7 @@
         "start": "electron .",
         "prestart": "node build/build-mic-monitor.js",
         "dev": "electron . --inspect",
-        "check": "node --check main.js && node --check preload.js && node --check src/keito-api.js && node --check src/jira-api.js && node --check src/meeting-detector.js && node --check renderer/app.js",
+        "check": "node --check main.js && node --check preload.js && node --check src/keito-api.js && node --check src/jira-api.js && node --check src/meeting-detector.js && node --check renderer/app.js && node --test test/*.test.js",
         "build:mic-monitor": "node build/build-mic-monitor.js",
         "dist": "KEITO_ADHOC=1 CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac --arm64 --publish never",
         "predist": "node build/build-mic-monitor.js",

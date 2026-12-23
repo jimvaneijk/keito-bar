@@ -1448,3 +1448,82 @@ body.detached .weeklabel {
             0 0 0 2px var(--run);
     }
 }
+
+/* ------------------------------------------------------------ connection problem at startup */
+.loading-problem {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    max-width: 300px;
+    margin-top: 18px;
+    text-align: center;
+    line-height: 1.5;
+}
+.loading-problem p {
+    margin: 0;
+}
+
+/* ------------------------------------------------------------ Christmas theme (6 Dec – 6 Jan) */
+/* An accent colour you picked yourself is set inline on <html> and wins from this red. */
+html.festive {
+    --accent: #c62a35;
+    --snow: #a9c3dc;
+}
+.festive-snow,
+.festive-lights {
+    display: none;
+    position: absolute;
+    pointer-events: none;
+}
+.festive .festive-snow,
+.festive .festive-lights {
+    display: block;
+}
+.festive .topbar {
+    padding-top: 18px;
+}
+/* One tile of flakes, moved by exactly one tile height per round. Runs briefly, not forever: battery. */
+.festive-snow {
+    inset: -620px 0 0;
+    background: var(--snow);
+    mask: url('snow.svg');
+    opacity: 0;
+    animation:
+        snowfall 12s linear 2,
+        snowfade 24s ease-in-out;
+}
+@keyframes snowfall {
+    to {
+        transform: translateY(620px);
+    }
+}
+@keyframes snowfade {
+    0%,
+    100% {
+        opacity: 0;
+    }
+    8%,
+    80% {
+        opacity: 0.75;
+    }
+}
+.festive-lights {
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 17px;
+    z-index: 1;
+    background: url('lights.svg') repeat-x;
+}
+@media (prefers-color-scheme: dark) {
+    html.festive {
+        --accent: #e5484d;
+        --snow: #ffffff;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .festive-snow {
+        animation: none;
+    }
+}

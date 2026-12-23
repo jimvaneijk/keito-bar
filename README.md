@@ -57,6 +57,7 @@ In **Instellingen** kun je nog:
 
 - **Openen bij inloggen** aanzetten, zodat Keito Bar altijd klaarstaat
 - je **accentkleur** kiezen
+- het **kerstthema** uitzetten (verschijnt vanzelf van 6 december tot en met 6 januari)
 - de **sneltoets om Keito Bar te openen** aanpassen (standaard <kbd>⌘⇧K</kbd>; zie
   [Sneltoetsen](#sneltoetsen))
 - **Notitie of Jira-ticket verplicht** aan- of uitzetten (standaard aan; staat het in Keito zelf
@@ -144,7 +145,9 @@ met Google Meet of Teams en neemt de naam van de meeting over.
 - **Browser**: de eerste keer vraagt macOS of Keito Bar je browser mag "besturen". Dat is
   alleen om de tabbladen te lezen; kies **OK**. Zonder toestemming werkt het ook, maar dan
   zonder de naam van de meeting.
-- Tijdens een gesprek telt dat niet als idle-tijd.
+- Tijdens een gesprek telt dat niet als idle-tijd. Zet je de herkenning uit, dan weet Keito Bar niet dat je
+  in gesprek bent en kan de idle-vraag ook na een meeting komen.
+- Ben je net een registratie aan het invullen, dan wacht de vraag tot je klaar bent.
 - Aan/uit en na hoeveel minuten (1–5) staan in **Instellingen → Meetings**. Vereist macOS 14 of nieuwer.
 
 ### Budget
@@ -245,6 +248,9 @@ Control, vul je Mac-wachtwoord in en kies **Altijd toestaan**.
 Controleer *Instellingen → Meetings* (vereist macOS 14). Zit je meeting in de browser, kijk
 dan bij *Systeeminstellingen → Privacy en beveiliging → Automatisering* of Keito Bar je
 browser mag besturen. Firefox kan niet worden uitgelezen; daar krijg je een algemene melding.
+
+**"Geen verbinding met Keito" bij het opstarten.**
+Je API key blijft bewaard. Keito Bar probeert het vanzelf opnieuw zodra er internet is.
 
 **"Keito accepteert de API key of Company ID niet."**
 Controleer of je een *full-access integration key* gebruikt (geen sync key) en of de

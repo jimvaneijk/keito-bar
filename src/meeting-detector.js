@@ -155,13 +155,18 @@ class MeetingDetector extends EventEmitter {
             this.emit('unsupported', 'helper-missing');
             return;
         }
-        this.child = spawn(this.helperPath, [], { stdio: ['ignore', 'pipe', 'ignore'] });
-        readline.createInterface({ input: this.child.stdout }).on('line', (line) => this.handleLine(line));
-        this.child.on('exit', () => {
-            this.child = null;
+        const child = spawn(this.helperPath, [], { stdio: ['ignore', 'pipe', 'ignore'] });
+        this.child = child;
+        // A stopped helper can still deliver a line or its exit after a new one was started: ignore those.
+        readline.createInterface({ input: child.stdout }).on('line', (line) => {
+            if (this.child === child) this.handleLine(line);
         });
-        this.child.on('error', () => {
-            this.child = null;
+        child.on('exit', () => {
+            if (this.child === child) this.stop();
+        });
+        child.on('error', () => {
+            if (this.child !== child) return;
+            this.stop();
             this.supported = false;
             this.emit('unsupported', 'helper-failed');
         });
@@ -172,6 +177,12 @@ class MeetingDetector extends EventEmitter {
         this.child = null;
         clearTimeout(this.startTimer);
         clearTimeout(this.endTimer);
+        // Without the helper nobody tells us the call ended; `inCall` would stay true and
+        // silence idle detection until the app restarts.
+        this.endTimer = null;
+        this.callSince = null;
+        this.callProcesses = [];
+        this.meeting = null;
     }
 
     handleLine(line) {
