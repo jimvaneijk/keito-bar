@@ -11,6 +11,9 @@
     </head>
     <body>
         <div id="app" class="app">
+            <div class="festive-snow" aria-hidden="true"></div>
+            <div class="festive-lights" aria-hidden="true"></div>
+
             <!-- Main: week + day -->
             <section id="view-main" class="view" hidden>
                 <header class="topbar">
@@ -250,6 +253,10 @@
                             <span>Accentkleur</span>
                             <div id="swatches" class="swatches" role="radiogroup" aria-label="Accentkleur"></div>
                         </div>
+                        <label class="row">
+                            <span>Kerstthema rond de feestdagen</span>
+                            <input type="checkbox" class="switch" data-pref="festiveEnabled" />
+                        </label>
                         <div class="row">
                             <span>Tijdnotatie</span>
                             <div class="seg" role="radiogroup">
@@ -622,6 +629,12 @@
                     <b>Altijd toestaan</b>
                     .
                 </p>
+                <div id="loading-problem" class="loading-problem" role="status" hidden>
+                    <p id="loading-message" class="muted small"></p>
+                    <p class="muted small">Je API key blijft gewoon bewaard.</p>
+                    <button class="primary-btn compact" data-act="retry-boot">Opnieuw proberen</button>
+                    <button class="link-btn" data-act="enter-key">Andere API key invoeren</button>
+                </div>
             </section>
 
             <div id="toast" class="toast" role="status" hidden></div>

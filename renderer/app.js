@@ -129,7 +129,7 @@ async function run(promise, { quiet = false } = {}) {
 function show(view) {
     state.view = view;
     for (const name of ['main', 'settings', 'setup', 'loading']) findElement(`#view-${name}`).hidden = name !== view;
-    if (view !== 'main') findElement('#view-form').hidden = true;
+    if (view !== 'main' && state.form) closeForm();
 }
 
 // ---------------------------------------------------------------- data
@@ -464,6 +464,7 @@ async function openForm(entry, prefill = {}) {
         tasks: [],
         confirmDelete: false,
     };
+    keitoBridge.setFormOpen(true); // questions wait until the form closes
     findElement('#project-budget').hidden = true;
     findElement('#view-form').hidden = false;
     findElement('#form-title').textContent = entry
@@ -530,6 +531,22 @@ function closeForm() {
     findElement('#view-form').hidden = true;
     closeCombos();
     closeJira();
+    keitoBridge.setFormOpen(false);
+    showPendingQuestions();
+}
+
+/** Questions the main process still has open, for instance because they waited for the form. */
+async function showPendingQuestions() {
+    const questions = [
+        [keitoBridge.idleGet, () => state.idle, showIdle],
+        [keitoBridge.nudgeGet, () => state.nudge, showNudge],
+        [keitoBridge.meetingGet, () => state.meeting, showMeeting],
+    ];
+    for (const [fetchPending, isShown, showQuestion] of questions) {
+        if (!state.me || state.form) return;
+        const result = await fetchPending();
+        if (result.ok && result.data && !state.form && !isShown()) showQuestion(result.data);
+    }
 }
 
 // ---------------------------------------------------------------- jira picker
@@ -666,10 +683,19 @@ async function chooseProject(projectId, taskId = null, { focusNext = true } = {}
         // Remember the last task used per project — handy, and no "recent projects" noise.
         const remembered = taskId || safeGet(`lastTask:${projectId}`);
         setTaskOptions(tasks, remembered);
-        if (focusNext) findElement('#f-notes').focus();
+        if (focusNext) {
+            if (tasks.length) findElement('#f-task').focus();
+            else focusAfterTask();
+        }
     } catch {
         setTaskOptions([], null);
     }
+}
+
+/** Form order: project → task → Jira ticket (if linked and still empty) → notes. */
+function focusAfterTask() {
+    if (state.jira.configured && !state.form.jira) focusJira();
+    else findElement('#f-notes').focus();
 }
 
 function safeGet(storageKey) {
@@ -782,12 +808,12 @@ async function submitForm() {
             toast('Timer gestart');
             warnAboutBudget(form.projectId);
             if (state.meetingContext) {
-                const taskName = taskSel.selectedOptions[0]?.textContent || null;
+                const taskName = form.tasks.find((task) => task.id === form.taskId)?.name || null;
                 const project = state.projectsById.get(form.projectId);
                 keitoBridge.meetingResolve('session', {
                     entryId: created?.id,
                     projectId: form.projectId,
-                    taskId: taskSel.value,
+                    taskId: form.taskId,
                     projectName: project?.name || null,
                     taskName,
                 });
@@ -1004,6 +1030,7 @@ function createCombobox(config) {
         list.querySelectorAll('.combo-item').forEach((element) => element.classList.toggle('active', element === item));
     });
     list.addEventListener('click', (event) => {
+        event.preventDefault(); // the list sits in a <label>, which would pull focus back to this input
         const item = event.target.closest('.combo-item');
         if (item) pick(+item.dataset.idx);
     });
@@ -1038,6 +1065,7 @@ const taskCombo = createCombobox({
     emptyText: 'Geen taak gevonden.',
     onPick: (task) => {
         state.form.taskId = task.id;
+        focusAfterTask();
     },
 });
 
@@ -1294,6 +1322,21 @@ function applyAccent(hex) {
     root.setProperty('--accent-ink', inkFor(hex));
 }
 
+/** Christmas theme, from the day after Sinterklaas up to and including 27 December. */
+function isFestiveSeason(isoDate) {
+    const monthDay = isoDate.slice(5);
+    return monthDay >= '12-06' && monthDay <= '12-27';
+}
+
+function applyFestive() {
+    const festive = state.prefs.festiveEnabled !== false && isFestiveSeason(todayIsoDate());
+    const root = document.documentElement;
+    root.classList.remove('festive');
+    if (!festive) return;
+    void root.offsetWidth; // restart the snowfall: it runs briefly each time you open the window
+    root.classList.add('festive');
+}
+
 function renderSwatches() {
     const current = state.prefs.accent || null;
     const isPreset = ACCENTS.some((accent) => accent.hex === current);
@@ -1398,6 +1441,7 @@ function syncPrefControls() {
 async function setPref(patch) {
     Object.assign(state.prefs, patch);
     syncPrefControls();
+    if ('festiveEnabled' in patch) applyFestive();
     await run(keitoBridge.prefsSet(patch)).catch(() => {});
     if ('budgetEnabled' in patch || 'budgetWarnPercent' in patch) {
         await loadBudgets(true);
@@ -1407,15 +1451,34 @@ async function setPref(patch) {
 
 // ---------------------------------------------------------------- boot / auth
 
+const BOOT_RETRY_MS = 15_000;
+const KEY_REJECTED = ['auth', 'company_mismatch', 'read_only_key'];
+let bootRetryTimer = null;
+
+/** The key is still there, we just can't use it right now (no wifi yet, keychain locked): don't ask for it again. */
+function showConnectionProblem(error) {
+    findElement('#loading-hint').hidden = true;
+    findElement('#loading-problem').hidden = false;
+    findElement('#loading-message').textContent = error.message;
+    // Retrying by itself would pop up the macOS keychain prompt over and over.
+    if (error.kind !== 'keychain') bootRetryTimer = setTimeout(boot, BOOT_RETRY_MS);
+}
+
 async function boot() {
+    clearTimeout(bootRetryTimer);
+    bootRetryTimer = null;
     show('loading');
     const prefs = await keitoBridge.prefsGet();
     if (prefs.ok) Object.assign(state.prefs, prefs.data);
     applyAccent(state.prefs.accent);
+    applyFestive();
     const result = await keitoBridge.authStatus();
     if (!result.ok) {
-        show('setup');
-        toast(result.error.message, 'error');
+        if (state.view !== 'loading') return; // you chose to enter another key meanwhile
+        if (KEY_REJECTED.includes(result.error.kind)) {
+            show('setup');
+            toast(result.error.message, 'error');
+        } else showConnectionProblem(result.error);
         return;
     }
     if (!result.data.connected) {
@@ -1427,12 +1490,7 @@ async function boot() {
     const jiraResult = await keitoBridge.jiraStatus();
     if (jiraResult.ok) state.jira = jiraResult.data;
     enterMain();
-    const idle = await keitoBridge.idleGet();
-    if (idle.ok && idle.data) showIdle(idle.data);
-    const nudge = await keitoBridge.nudgeGet();
-    if (nudge.ok && nudge.data) showNudge(nudge.data);
-    const meeting = await keitoBridge.meetingGet();
-    if (meeting.ok && meeting.data) showMeeting(meeting.data);
+    showPendingQuestions();
 }
 
 function enterMain() {
@@ -1557,6 +1615,15 @@ document.addEventListener('click', (event) => {
             break;
         case 'settings':
             openSettings();
+            break;
+        case 'retry-boot':
+            boot();
+            break;
+        case 'enter-key':
+            clearTimeout(bootRetryTimer);
+            bootRetryTimer = null;
+            show('setup');
+            findElement('#setup-token').focus();
             break;
         case 'back':
             show('main');
@@ -2298,19 +2365,10 @@ keitoBridge.on('prefs:changed', async () => {
 
 // Window re-opened from the menubar: refresh, and follow "today" across midnight.
 keitoBridge.on('window:shown', () => {
+    applyFestive();
+    if (bootRetryTimer) boot(); // you're looking at it: try again now
     if (!state.me) return;
-    if (!state.idle)
-        keitoBridge.idleGet().then((result) => {
-            if (result.ok && result.data) showIdle(result.data);
-        });
-    if (!state.nudge)
-        keitoBridge.nudgeGet().then((result) => {
-            if (result.ok && result.data) showNudge(result.data);
-        });
-    if (!state.meeting && !state.meetingContext)
-        keitoBridge.meetingGet().then((result) => {
-            if (result.ok && result.data) showMeeting(result.data);
-        });
+    showPendingQuestions();
     const today = todayIsoDate();
     if (state.lastSeenToday !== today) {
         if (state.selected === state.lastSeenToday) {
@@ -2339,7 +2397,8 @@ keitoBridge.on('nav', (where) => {
 
 // If the main process is blocked (usually a macOS keychain prompt after an update), say so.
 setTimeout(() => {
-    if (state.view === 'loading') findElement('#loading-hint').hidden = false;
+    const waiting = state.view === 'loading' && findElement('#loading-problem').hidden;
+    if (waiting) findElement('#loading-hint').hidden = false;
 }, 4000);
 
 boot();

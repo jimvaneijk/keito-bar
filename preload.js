@@ -37,6 +37,7 @@ contextBridge.exposeInMainWorld('keito', {
     updateCheck: () => call('update:check'),
     updateInstall: () => ipcRenderer.send('update:install'),
     setTodayTotal: (hours) => ipcRenderer.send('tray:today', hours),
+    setFormOpen: (open) => ipcRenderer.send('form:open', open),
     hide: () => ipcRenderer.send('window:hide'),
     running: () => call('running:get'),
     setWindowMode: (mode) => call('window:mode', mode),

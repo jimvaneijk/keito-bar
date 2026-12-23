@@ -60,7 +60,11 @@ function readConfig() {
 }
 function writeConfig(config) {
     fs.mkdirSync(path.dirname(configPath()), { recursive: true });
-    fs.writeFileSync(configPath(), JSON.stringify(config, null, 2), { mode: 0o600 });
+    // Write next to it and swap: a shutdown halfway must never leave a broken file, because
+    // that reads as an empty config and the API key would be gone.
+    const temporaryPath = `${configPath()}.tmp`;
+    fs.writeFileSync(temporaryPath, JSON.stringify(config, null, 2), { mode: 0o600, flush: true });
+    fs.renameSync(temporaryPath, configPath());
 }
 function prefs() {
     const config = readConfig();
@@ -83,6 +87,7 @@ function prefs() {
             ? config.meetingDelayMinutes
             : 1,
         budgetEnabled: config.budgetEnabled !== false,
+        festiveEnabled: config.festiveEnabled !== false,
         detachedOnTop: config.detachedOnTop === true,
         requireNoteOrTicket: config.requireNoteOrTicket !== false,
         budgetWarnPercent: BUDGET_WARN_CHOICES.includes(config.budgetWarnPercent) ? config.budgetWarnPercent : 80,
@@ -123,6 +128,7 @@ function validShortcut(accelerator) {
     return SHORTCUT_KEY.test(key);
 }
 
+/** Null when no key was ever saved; throws when there is one but the keychain won't open it. */
 function loadCredentials() {
     const envToken = process.env.KEITO_API_KEY;
     const envAccount = process.env.KEITO_ACCOUNT_ID;
@@ -135,7 +141,10 @@ function loadCredentials() {
             : config.token;
         return { token, accountId: config.accountId };
     } catch {
-        return null;
+        throw new KeitoError(
+            'keychain',
+            'Keito Bar kan je opgeslagen API key niet uit de macOS-sleutelhanger lezen. Kies Altijd toestaan als macOS erom vraagt.',
+        );
     }
 }
 
@@ -459,13 +468,13 @@ async function userReturned(from, to) {
         projectName: running.entry.projectName,
         clientName: running.entry.clientName,
         taskName: running.entry.taskName,
+        spentDate: running.entry.spentDate,
         from,
         to,
         hours,
     };
     updateTray();
-    showWindow();
-    send('idle', idlePending);
+    ask('idle', idlePending);
 }
 
 async function resolveIdle(action) {
@@ -480,9 +489,21 @@ async function resolveIdle(action) {
     if (!['remove-continue', 'remove-stop', 'reassign'].includes(action))
         throw new KeitoError('validation', 'Onbekende keuze.');
 
-    // Stop to freeze the hours, take the idle time off, restart if we keep going.
-    const stopped = await client.stop(pending.entryId);
-    const keepGoing = action !== 'remove-stop';
+    // Stop to freeze the hours, take the idle time off, restart if we keep going. The question may
+    // have waited for a form: if another timer was started there, leave that one running.
+    await refreshRunning();
+    const stillRunning = running?.entry.id === pending.entryId;
+    const stopped = stillRunning
+        ? await client.stop(pending.entryId)
+        : (await client.entries({ userId: me.userId, from: pending.spentDate, to: pending.spentDate })).find(
+              (entry) => entry.id === pending.entryId,
+          );
+    if (!stopped) {
+        idlePending = null;
+        updateTray();
+        throw new KeitoError('not_found', 'Deze registratie bestaat niet meer in Keito.');
+    }
+    const keepGoing = stillRunning && action !== 'remove-stop';
     let updateError = null;
     try {
         const hours = Math.max(0, Math.round((stopped.hours - pending.hours) * 10000) / 10000);
@@ -620,8 +641,23 @@ async function checkReminders() {
 
 function openNudge(nudge) {
     nudgePending = { ...nudge, firstName: (me?.name || '').split(' ')[0] };
-    showWindow();
-    send('nudge', nudgePending);
+    ask('nudge', nudgePending);
+}
+
+/** The open reminder, unless what you did in the meantime already answered it. */
+async function currentNudge() {
+    const nudge = nudgePending;
+    if (!nudge || nudge.test) return nudge;
+    if (nudge.type === 'start' && running) resolveNudge('act');
+    if (nudge.type === 'end') {
+        const entries = await todaysEntries().catch(() => null); // offline: show what we knew
+        if (entries && nudgePending === nudge) {
+            nudge.total = totalOf(entries);
+            nudge.running = entries.some((entry) => entry.isRunning);
+            if (nudge.total >= nudge.minHours - 1 / 120) resolveNudge('act');
+        }
+    }
+    return nudgePending;
 }
 
 function resolveNudge(action) {
@@ -831,8 +867,25 @@ function meetingNotes(meeting) {
 function openMeeting(pending) {
     meetingPending = pending;
     updateTray();
-    showWindow();
-    send('meeting', pending);
+    ask('meeting', pending);
+}
+
+/** The open meeting question, adjusted to the timer that runs now. */
+function currentMeeting() {
+    const pending = meetingPending;
+    if (!pending || pending.meeting.test) return pending;
+    if (pending.phase === 'start') pending.running = summarizeEntry(running?.entry);
+    else if (running?.entry.id !== pending.entryId) {
+        clearMeeting(); // the meeting timer was already stopped or replaced
+    }
+    return meetingPending;
+}
+
+function clearMeeting() {
+    meetingPending = null;
+    meetingSession = null;
+    updateTray();
+    send('meeting', null);
 }
 
 async function onMeetingStart(meeting) {
@@ -1011,6 +1064,18 @@ function showWindow() {
     send('window:shown');
 }
 
+let formOpen = false; // told by the renderer
+
+/**
+ * Brings up a question (idle, reminder, meeting). Not while you're filling in the form: the
+ * question stays pending and the renderer fetches it as soon as the form closes.
+ */
+function ask(channel, pending) {
+    if (formOpen && win?.isVisible()) return;
+    showWindow();
+    send(channel, pending);
+}
+
 function toggleWindow() {
     // Detached: a click on the menubar icon brings the window forward; only hide it when it already is.
     if (win.isVisible() && (windowMode() === 'attached' || win.isFocused())) win.hide();
@@ -1125,6 +1190,7 @@ function registerIpc() {
             if (me) return { connected: true, me };
             const creds = loadCredentials();
             if (!creds) return { connected: false };
+            jira ??= loadJira(); // the keychain may have been locked at startup
             const identity = await connect(creds);
             refreshRunning();
             return { connected: true, me: identity };
@@ -1198,6 +1264,7 @@ function registerIpc() {
             }
             if (typeof patch.meetingEnabled === 'boolean') config.meetingEnabled = patch.meetingEnabled;
             if (typeof patch.budgetEnabled === 'boolean') config.budgetEnabled = patch.budgetEnabled;
+            if (typeof patch.festiveEnabled === 'boolean') config.festiveEnabled = patch.festiveEnabled;
             if (typeof patch.detachedOnTop === 'boolean') config.detachedOnTop = patch.detachedOnTop;
             if (typeof patch.requireNoteOrTicket === 'boolean') config.requireNoteOrTicket = patch.requireNoteOrTicket;
             if (BUDGET_WARN_CHOICES.includes(Number(patch.budgetWarnPercent)))
@@ -1216,7 +1283,10 @@ function registerIpc() {
                 win.setAlwaysOnTop(patch.detachedOnTop);
             if (typeof patch.meetingEnabled === 'boolean' && meetingDetector) {
                 if (patch.meetingEnabled) meetingDetector.start();
-                else meetingDetector.stop();
+                else {
+                    meetingDetector.stop();
+                    clearMeeting();
+                }
             }
             if (typeof patch.launchAtLogin === 'boolean')
                 app.setLoginItemSettings({ openAtLogin: patch.launchAtLogin });
@@ -1405,7 +1475,7 @@ function registerIpc() {
     // ---- Meetings
     ipcMain.handle(
         'meeting:get',
-        wrap(async () => meetingPending),
+        wrap(async () => currentMeeting()),
     );
     ipcMain.handle(
         'meeting:resolve',
@@ -1427,10 +1497,7 @@ function registerIpc() {
     );
 
     // ---- Day reminders
-    ipcMain.handle(
-        'nudge:get',
-        wrap(async () => nudgePending),
-    );
+    ipcMain.handle('nudge:get', wrap(currentNudge));
     ipcMain.handle(
         'nudge:resolve',
         wrap(async (action) => resolveNudge(action)),
@@ -1470,6 +1537,9 @@ function registerIpc() {
         updateTray();
     });
     ipcMain.on('window:hide', () => win?.hide());
+    ipcMain.on('form:open', (_event, open) => {
+        formOpen = open === true;
+    });
     // The running timer (also when it isn't in the week you're looking at).
     ipcMain.handle(
         'running:get',
@@ -1528,12 +1598,8 @@ if (!app.requestSingleInstanceLock()) {
         for (const eventName of ['resume', 'unlock-screen'])
             powerMonitor.on(eventName, () => setTimeout(checkIdle, 1500));
 
-        const creds = loadCredentials();
-        if (creds)
-            connect(creds)
-                .then(refreshRunning)
-                .catch(() => {});
-        else setTimeout(showWindow, 400); // first run: open straight into setup
+        // Connecting is up to the renderer (auth:status), which keeps trying while offline.
+        if (!readConfig().token && !process.env.KEITO_API_KEY) setTimeout(showWindow, 400); // first run: open setup
 
         // Was the window detached last time? Then open it that way again.
         if (windowMode() === 'detached') win.once('ready-to-show', () => applyWindowMode('detached'));
